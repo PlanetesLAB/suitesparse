@@ -10,6 +10,7 @@ authors = [
     "S. Maitrey",
 ]
 repository = "https://github.com/kmaitreys/suitesparse"
+documentation = "https://docs.planeteslab.org/suitesparse/suitesparse_sys/"
 links = "suitesparse"
 exclude = [
     "vendor/LAGraph/data",

@@ -2,6 +2,7 @@
 name = "suitesparse"
 version = "0.4.1"
 edition = "2024"
+documentation = "https://docs.planeteslab.org/suitesparse/"
 
 [dependencies]
 suitesparse-sys = { path = "../suitesparse-sys" }
