@@ -38,6 +38,10 @@ impl UmfpackLU {
     ///
     /// # Errors
     /// Returns the UMFPACK status from symbolic or numeric factorization.
+    ///
+    /// # Panics
+    /// Panics if the CSC matrix is missing right after its allocation, which
+    /// cannot happen.
     pub fn factorize(
         &mut self,
         n: usize,
