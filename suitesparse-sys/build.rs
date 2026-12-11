@@ -219,6 +219,7 @@ fn build_vendor() -> Library {
 
     let mut config = cmake::Config::new("vendor/suitesparse");
     config
+        .profile("Release")
         .define("CMAKE_INSTALL_LIBDIR", "lib")
         .define("CMAKE_INSTALL_INCLUDEDIR", "include")
         .define("BUILD_STATIC_LIBS", static_libraries)
@@ -335,11 +336,22 @@ fn main() -> Result<(), String> {
     }
 
     if cfg!(target_os = "macos") {
-        println!("cargo:rustc-link-lib=framework=Accelerate");
         println!("cargo:rustc-link-search=native=/opt/homebrew/lib");
-    } else {
-        println!("cargo:rustc-link-lib=blas");
-        println!("cargo:rustc-link-lib=lapack");
+    }
+
+    let needs_blas = cfg!(any(
+        feature = "umfpack",
+        feature = "cholmod",
+        feature = "spqr",
+        feature = "paru",
+    ));
+    if needs_blas {
+        if cfg!(target_os = "macos") {
+            println!("cargo:rustc-link-lib=framework=Accelerate");
+        } else {
+            println!("cargo:rustc-link-lib=blas");
+            println!("cargo:rustc-link-lib=lapack");
+        }
     }
 
     if cfg!(feature = "spex") {
