@@ -218,8 +218,10 @@ fn build_vendor() -> Library {
     }
 
     let mut config = cmake::Config::new("vendor/suitesparse");
+    if env::var("OPT_LEVEL").as_deref().unwrap_or("0") != "0" {
+        config.profile("Release");
+    }
     config
-        .profile("Release")
         .define("CMAKE_INSTALL_LIBDIR", "lib")
         .define("CMAKE_INSTALL_INCLUDEDIR", "include")
         .define("BUILD_STATIC_LIBS", static_libraries)
