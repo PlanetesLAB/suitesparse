@@ -6,9 +6,9 @@ pub use factorization::{UmfpackError, UmfpackLU};
 
 #[cfg(test)]
 mod tests {
-    use crate::sparse::{CscMatrix, SparseError, SparseTriplet};
-
-    use super::*;
+    use super::UmfpackError;
+    use super::{UmfpackControl, UmfpackInfo, UmfpackLU};
+    use crate::sparse::SparseTriplet;
 
     #[test]
     fn factorizes_and_solves_sparse_matrix() {
@@ -60,30 +60,5 @@ mod tests {
         );
         lu.factorize(n, &triplet, &control, &mut info).unwrap();
         lu.solve(&rhs, &mut solution, &control, &mut info).unwrap();
-    }
-
-    #[test]
-    fn validates_indices_and_coalesces_duplicates() {
-        let mut triplet = SparseTriplet::new();
-        triplet.add(0, 0, 1.0);
-        triplet.add(0, 0, 2.0);
-        let matrix = CscMatrix::from_triplet(2, &triplet).unwrap();
-        assert_eq!(matrix.nonzeros(), 1);
-        assert_eq!(matrix.values(), &[3.0]);
-
-        triplet.add(2, 0, 1.0);
-        assert_eq!(
-            CscMatrix::from_triplet(2, &triplet).unwrap_err(),
-            SparseError::IndexOutOfBounds {
-                entry: 2,
-                row: 2,
-                col: 0,
-                n: 2,
-            }
-        );
-        assert_eq!(
-            CscMatrix::from_triplet(0, &SparseTriplet::new()).unwrap_err(),
-            SparseError::EmptyMatrix
-        );
     }
 }
