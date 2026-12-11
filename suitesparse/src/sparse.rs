@@ -60,12 +60,7 @@ impl CscMatrix {
         self.col_ptr.fill(0);
         for (entry, (&row, &col)) in triplet.rows.iter().zip(&triplet.cols).enumerate() {
             if row >= n || col >= n {
-                return Err(SparseError::IndexOutOfBounds {
-                    entry,
-                    row,
-                    col,
-                    n,
-                });
+                return Err(SparseError::IndexOutOfBounds { entry, row, col, n });
             }
             self.col_ptr[col + 1] += 1;
         }
@@ -87,8 +82,7 @@ impl CscMatrix {
         self.values.resize(nnz, 0.0);
         for ((&row, &col), &val) in triplet.rows.iter().zip(&triplet.cols).zip(&triplet.vals) {
             let dst = self.cursor[col];
-            self.row_ind[dst] =
-                i32::try_from(row).map_err(|_| SparseError::DimensionOutOfRange)?;
+            self.row_ind[dst] = i32::try_from(row).map_err(|_| SparseError::DimensionOutOfRange)?;
             self.values[dst] = val;
             self.cursor[col] = dst + 1;
         }
@@ -96,8 +90,8 @@ impl CscMatrix {
         // Sort each column by ascending row index and coalesce duplicates in place.
         let mut write_pos = 0usize;
         for j in 0..n {
-            let start = usize::try_from(self.col_ptr[j])
-                .map_err(|_| SparseError::DimensionOutOfRange)?;
+            let start =
+                usize::try_from(self.col_ptr[j]).map_err(|_| SparseError::DimensionOutOfRange)?;
             let end = usize::try_from(self.col_ptr[j + 1])
                 .map_err(|_| SparseError::DimensionOutOfRange)?;
             self.col_ptr[j] =
@@ -137,8 +131,7 @@ impl CscMatrix {
             self.values[write_pos] = acc_val;
             write_pos += 1;
         }
-        self.col_ptr[n] =
-            i32::try_from(write_pos).map_err(|_| SparseError::DimensionOutOfRange)?;
+        self.col_ptr[n] = i32::try_from(write_pos).map_err(|_| SparseError::DimensionOutOfRange)?;
         self.row_ind.truncate(write_pos);
         self.values.truncate(write_pos);
         Ok(())

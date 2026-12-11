@@ -1,9 +1,9 @@
+use suitesparse_sys::umfpack_di_defaults;
 use suitesparse_sys::{
     UMFPACK_ALLOC_INIT, UMFPACK_CONTROL, UMFPACK_FIXQ, UMFPACK_INFO, UMFPACK_IRSTEP,
     UMFPACK_ORDERING, UMFPACK_ORDERING_AMD, UMFPACK_PIVOT_TOLERANCE, UMFPACK_SCALE,
     UMFPACK_SCALE_NONE, UMFPACK_STRATEGY, UMFPACK_STRATEGY_SYMMETRIC,
 };
-use suitesparse_sys::umfpack_di_defaults;
 
 /// UMFPACK options, initialized with the project's stiff-kinetics settings.
 #[derive(Debug)]
