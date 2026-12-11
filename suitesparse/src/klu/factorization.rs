@@ -1,18 +1,20 @@
+use suitesparse_sys::KLU_OK;
 use suitesparse_sys::{
-    KLU_OK, klu_l_analyze, klu_l_factor, klu_l_free_numeric, klu_l_free_symbolic, klu_l_numeric,
-    klu_l_rcond, klu_l_refactor, klu_l_solve, klu_l_symbolic,
+    klu_analyze, klu_factor, klu_free_numeric, klu_free_symbolic, klu_rcond, klu_refactor,
+    klu_solve,
 };
-
-use crate::sparse::{CscMatrix, SparseError, SparseTriplet};
+use suitesparse_sys::{klu_numeric, klu_symbolic};
 
 use super::KluCommon;
+use crate::sparse::SparseError;
+use crate::sparse::{CscMatrix, SparseTriplet};
 
-/// Owns a KLU symbolic analysis, its numeric factorization and the matrix
+/// Owns a KLU symbolic analysis, its numeric factorization, and the matrix
 /// used to build them.
 #[derive(Debug)]
 pub struct KluLU {
-    symbolic: *mut klu_l_symbolic,
-    numeric: *mut klu_l_numeric,
+    symbolic: *mut klu_symbolic,
+    numeric: *mut klu_numeric,
     matrix: Option<CscMatrix>,
 }
 
@@ -56,19 +58,19 @@ impl KluLU {
         }
         let matrix = self.matrix.as_mut().expect("matrix was just initialized");
         matrix.assemble(triplet)?;
-        let n = i64::try_from(n).map_err(|_| KluError::DimensionOutOfRange)?;
+        let n = i32::try_from(n).map_err(|_| KluError::DimensionOutOfRange)?;
         // KLU reads the matrix without modifying it.
         let (ap, ai, ax) = matrix.raw_parts();
         let (ap, ai, ax) = (ap.cast_mut(), ai.cast_mut(), ax.cast_mut());
 
-        self.symbolic = unsafe { klu_l_analyze(n, ap, ai, common.as_mut_ptr()) };
+        self.symbolic = unsafe { klu_analyze(n, ap, ai, common.as_mut_ptr()) };
         if self.symbolic.is_null() {
             return Err(KluError::KluStatus {
                 operation: "symbolic factorization",
                 code: common.options().status,
             });
         }
-        self.numeric = unsafe { klu_l_factor(ap, ai, ax, self.symbolic, common.as_mut_ptr()) };
+        self.numeric = unsafe { klu_factor(ap, ai, ax, self.symbolic, common.as_mut_ptr()) };
         if self.numeric.is_null() || common.options().status != KLU_OK as i32 {
             self.clear();
             return Err(KluError::KluStatus {
@@ -79,20 +81,30 @@ impl KluLU {
         Ok(())
     }
 
-    /// The factorized matrix, if any.
+    /// The analyzed matrix, if a symbolic factorization is active.
     #[must_use]
     pub fn matrix(&self) -> Option<&CscMatrix> {
-        self.matrix.as_ref()
+        if self.symbolic.is_null() {
+            None
+        } else {
+            self.matrix.as_ref()
+        }
     }
 
-    /// Values of the factorized matrix in CSC order, to be changed before
-    /// [`refactor`](Self::refactor). The sparsity pattern cannot change.
+    /// Values of the analyzed matrix in CSC order, to be updated before
+    /// [`refactor`](Self::refactor) or [`refactor_full`](Self::refactor_full).
+    /// The sparsity pattern cannot change.
     pub fn values_mut(&mut self) -> Option<&mut [f64]> {
-        self.matrix.as_mut().map(CscMatrix::values_mut)
+        if self.symbolic.is_null() {
+            None
+        } else {
+            self.matrix.as_mut().map(CscMatrix::values_mut)
+        }
     }
 
     /// Factorize the current values with the pivot order of the last
-    /// [`factorize`](Self::factorize). A failure releases the factorization.
+    /// factorization. A failure releases only the numeric factorization so the
+    /// symbolic analysis can be reused by [`refactor_full`](Self::refactor_full).
     ///
     /// # Errors
     /// Returns an error if not factorized or KLU reports a failure.
@@ -104,7 +116,7 @@ impl KluLU {
         // KLU reads the matrix without modifying it.
         let (ap, ai, ax) = matrix.raw_parts();
         let ok = unsafe {
-            klu_l_refactor(
+            klu_refactor(
                 ap.cast_mut(),
                 ai.cast_mut(),
                 ax.cast_mut(),
@@ -116,7 +128,9 @@ impl KluLU {
         if ok != 0 {
             Ok(())
         } else {
-            self.clear();
+            if !self.numeric.is_null() {
+                unsafe { klu_free_numeric(&raw mut self.numeric, common.as_mut_ptr()) };
+            }
             Err(KluError::KluStatus {
                 operation: "refactorization",
                 code: common.options().status,
@@ -124,7 +138,42 @@ impl KluLU {
         }
     }
 
-    /// Cheap reciprocal condition estimate, min |diag(U)| / max |diag(U)|.
+    /// Re-run full numeric factorization (`klu_factor`) reusing the existing
+    /// symbolic analysis and CSC matrix storage.
+    ///
+    /// # Errors
+    /// Returns an error if no symbolic analysis exists or KLU reports a failure.
+    pub fn refactor_full(&mut self, common: &mut KluCommon) -> Result<(), KluError> {
+        if self.symbolic.is_null() {
+            return Err(KluError::NotFactorized);
+        }
+        let matrix = self.matrix.as_ref().ok_or(KluError::NotFactorized)?;
+        if !self.numeric.is_null() {
+            unsafe { klu_free_numeric(&raw mut self.numeric, common.as_mut_ptr()) };
+        }
+        let (ap, ai, ax) = matrix.raw_parts();
+        self.numeric = unsafe {
+            klu_factor(
+                ap.cast_mut(),
+                ai.cast_mut(),
+                ax.cast_mut(),
+                self.symbolic,
+                common.as_mut_ptr(),
+            )
+        };
+        if self.numeric.is_null() || common.options().status != KLU_OK as i32 {
+            if !self.numeric.is_null() {
+                unsafe { klu_free_numeric(&raw mut self.numeric, common.as_mut_ptr()) };
+            }
+            return Err(KluError::KluStatus {
+                operation: "numeric factorization",
+                code: common.options().status,
+            });
+        }
+        Ok(())
+    }
+
+    /// Cheap reciprocal condition estimate, $\min |\mathrm{diag}(U)| / \max |\mathrm{diag}(U)|$.
     ///
     /// # Errors
     /// Returns an error if not factorized or KLU reports a failure.
@@ -132,7 +181,7 @@ impl KluLU {
         if self.numeric.is_null() {
             return Err(KluError::NotFactorized);
         }
-        if unsafe { klu_l_rcond(self.symbolic, self.numeric, common.as_mut_ptr()) } != 0 {
+        if unsafe { klu_rcond(self.symbolic, self.numeric, common.as_mut_ptr()) } != 0 {
             Ok(common.options().rcond)
         } else {
             Err(KluError::KluStatus {
@@ -142,7 +191,7 @@ impl KluLU {
         }
     }
 
-    /// Solve Ax = b into `solution`; `rhs` is not modified.
+    /// Solve $A x = b$ into `solution`; `rhs` is not modified.
     ///
     /// # Errors
     /// Returns an error if not factorized, vector lengths are wrong, or
@@ -173,9 +222,9 @@ impl KluLU {
             });
         }
         solution.copy_from_slice(rhs);
-        let n = i64::try_from(n).map_err(|_| KluError::DimensionOutOfRange)?;
+        let n = i32::try_from(n).map_err(|_| KluError::DimensionOutOfRange)?;
         let solved = unsafe {
-            klu_l_solve(
+            klu_solve(
                 self.symbolic,
                 self.numeric,
                 n,
@@ -199,10 +248,10 @@ impl KluLU {
         // KLU frees nothing without a Common; its memory statistics are not needed here.
         let mut common = KluCommon::new();
         if !self.numeric.is_null() {
-            unsafe { klu_l_free_numeric(&raw mut self.numeric, common.as_mut_ptr()) };
+            unsafe { klu_free_numeric(&raw mut self.numeric, common.as_mut_ptr()) };
         }
         if !self.symbolic.is_null() {
-            unsafe { klu_l_free_symbolic(&raw mut self.symbolic, common.as_mut_ptr()) };
+            unsafe { klu_free_symbolic(&raw mut self.symbolic, common.as_mut_ptr()) };
         }
     }
 }

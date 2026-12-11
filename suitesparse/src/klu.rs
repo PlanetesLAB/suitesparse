@@ -6,9 +6,9 @@ pub use factorization::{KluError, KluLU};
 
 #[cfg(test)]
 mod tests {
+    use super::KluError;
+    use super::{KluCommon, KluLU};
     use crate::sparse::SparseTriplet;
-
-    use super::*;
 
     #[test]
     fn factorizes_and_solves_sparse_matrix() {
@@ -81,6 +81,18 @@ mod tests {
         lu.solve(&[12.0, 8.0], &mut solution, &mut common).unwrap();
         assert!((solution[0] - 1.0).abs() < 1e-12);
         assert!((solution[1] - 1.0).abs() < 1e-12);
+
+        for value in lu.values_mut().unwrap() {
+            *value *= 0.5;
+        }
+        lu.refactor_full(&mut common).unwrap();
+        lu.solve(&[6.0, 4.0], &mut solution, &mut common).unwrap();
+        assert!((solution[0] - 1.0).abs() < 1e-12);
+        assert!((solution[1] - 1.0).abs() < 1e-12);
+
+        lu.clear();
+        assert!(lu.values_mut().is_none());
+        assert_eq!(lu.refactor_full(&mut common), Err(KluError::NotFactorized));
     }
 
     #[test]

@@ -1,22 +1,28 @@
 use std::ffi::c_void;
 
+use suitesparse_sys::{UMFPACK_A, UMFPACK_OK};
 use suitesparse_sys::{
-    UMFPACK_A, UMFPACK_OK, umfpack_dl_free_numeric, umfpack_dl_free_symbolic, umfpack_dl_numeric,
-    umfpack_dl_solve, umfpack_dl_symbolic,
+    umfpack_di_free_numeric, umfpack_di_free_symbolic, umfpack_di_numeric, umfpack_di_symbolic,
+    umfpack_di_wsolve,
 };
 
-use crate::sparse::{CscMatrix, SparseError, SparseTriplet};
-
 use super::{UmfpackControl, UmfpackInfo};
+use crate::sparse::SparseError;
+use crate::sparse::{CscMatrix, SparseTriplet};
 
-/// Owns a UMFPACK numeric factorization and the matrix used to build it.
+/// Owns a UMFPACK symbolic analysis, its numeric factorization, the matrix
+/// used to build them, and preallocated `wsolve` workspace buffers.
 ///
-/// Keeping the matrix here ensures iterative refinement cannot read a
-/// different or already-dropped CSC matrix during a later solve.
+/// Keeping the matrix and symbolic analysis here allows repeated
+/// [`refactor`](Self::refactor) calls on a fixed sparsity pattern without
+/// re-running symbolic ordering, and keeps `umfpack_di_wsolve` allocation-free.
 #[derive(Debug)]
 pub struct UmfpackLU {
+    symbolic: *mut c_void,
     numeric: *mut c_void,
     matrix: Option<CscMatrix>,
+    wi: Vec<i32>,
+    w: Vec<f64>,
 }
 
 impl Default for UmfpackLU {
@@ -29,12 +35,16 @@ impl UmfpackLU {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            symbolic: std::ptr::null_mut(),
             numeric: std::ptr::null_mut(),
             matrix: None,
+            wi: Vec::new(),
+            w: Vec::new(),
         }
     }
 
-    /// Assemble and factorize triplets, reusing CSC storage across calls.
+    /// Assemble and factorize triplets, reusing CSC and workspace storage
+    /// across calls.
     ///
     /// # Errors
     /// Returns the UMFPACK status from symbolic or numeric factorization.
@@ -59,65 +69,125 @@ impl UmfpackLU {
         }
         let matrix = self.matrix.as_mut().expect("matrix was just initialized");
         matrix.assemble(triplet)?;
-        let n = i64::try_from(n).map_err(|_| UmfpackError::DimensionOutOfRange)?;
+        let n_i32 = i32::try_from(n).map_err(|_| UmfpackError::DimensionOutOfRange)?;
         let (ap, ai, ax) = matrix.raw_parts();
-        let mut symbolic = std::ptr::null_mut();
+
         let symbolic_status = unsafe {
-            umfpack_dl_symbolic(
-                n,
-                n,
+            umfpack_di_symbolic(
+                n_i32,
+                n_i32,
                 ap,
                 ai,
                 ax,
-                &raw mut symbolic,
+                &raw mut self.symbolic,
                 control.as_ptr(),
                 info.as_mut_ptr(),
             )
         };
-        if symbolic_status != UMFPACK_OK as i32 {
-            if !symbolic.is_null() {
-                unsafe { umfpack_dl_free_symbolic(&raw mut symbolic) };
-            }
+        if symbolic_status != UMFPACK_OK as i32 || self.symbolic.is_null() {
+            self.clear();
             return Err(UmfpackError::UmfpackStatus {
                 operation: "symbolic factorization",
                 code: symbolic_status,
             });
         }
 
-        let mut numeric = std::ptr::null_mut();
         let numeric_status = unsafe {
-            umfpack_dl_numeric(
+            umfpack_di_numeric(
                 ap,
                 ai,
                 ax,
-                symbolic,
-                &raw mut numeric,
+                self.symbolic,
+                &raw mut self.numeric,
                 control.as_ptr(),
                 info.as_mut_ptr(),
             )
         };
-        unsafe { umfpack_dl_free_symbolic(&raw mut symbolic) };
-        if numeric_status != UMFPACK_OK as i32 {
-            if !numeric.is_null() {
-                unsafe { umfpack_dl_free_numeric(&raw mut numeric) };
-            }
+        if numeric_status != UMFPACK_OK as i32 || self.numeric.is_null() {
+            self.clear();
             return Err(UmfpackError::UmfpackStatus {
                 operation: "numeric factorization",
                 code: numeric_status,
             });
         }
 
-        self.numeric = numeric;
+        self.wi.resize(n, 0);
+        self.w.resize(5 * n, 0.0);
         Ok(())
     }
 
-    /// Solve Ax = b into `solution`; `rhs` is not modified.
+    /// The analyzed matrix, if a symbolic factorization is active.
+    #[must_use]
+    pub fn matrix(&self) -> Option<&CscMatrix> {
+        if self.symbolic.is_null() {
+            None
+        } else {
+            self.matrix.as_ref()
+        }
+    }
+
+    /// Values of the analyzed matrix in CSC order, to be updated before
+    /// [`refactor`](Self::refactor). The sparsity pattern cannot change.
+    pub fn values_mut(&mut self) -> Option<&mut [f64]> {
+        if self.symbolic.is_null() {
+            None
+        } else {
+            self.matrix.as_mut().map(CscMatrix::values_mut)
+        }
+    }
+
+    /// Re-run numeric factorization reusing the existing symbolic analysis and
+    /// CSC matrix storage. A failure releases only the numeric factorization so
+    /// subsequent calls can still reuse the symbolic analysis.
+    ///
+    /// # Errors
+    /// Returns an error if no symbolic analysis exists or UMFPACK reports a
+    /// numeric factorization failure.
+    pub fn refactor(
+        &mut self,
+        control: &UmfpackControl,
+        info: &mut UmfpackInfo,
+    ) -> Result<(), UmfpackError> {
+        if self.symbolic.is_null() {
+            return Err(UmfpackError::NotFactorized);
+        }
+        let matrix = self.matrix.as_ref().ok_or(UmfpackError::NotFactorized)?;
+        if !self.numeric.is_null() {
+            unsafe { umfpack_di_free_numeric(&raw mut self.numeric) };
+        }
+        let (ap, ai, ax) = matrix.raw_parts();
+        let status = unsafe {
+            umfpack_di_numeric(
+                ap,
+                ai,
+                ax,
+                self.symbolic,
+                &raw mut self.numeric,
+                control.as_ptr(),
+                info.as_mut_ptr(),
+            )
+        };
+        if status == UMFPACK_OK as i32 && !self.numeric.is_null() {
+            Ok(())
+        } else {
+            if !self.numeric.is_null() {
+                unsafe { umfpack_di_free_numeric(&raw mut self.numeric) };
+            }
+            Err(UmfpackError::UmfpackStatus {
+                operation: "numeric factorization",
+                code: status,
+            })
+        }
+    }
+
+    /// Solve $A x = b$ into `solution` using the preallocated `wsolve`
+    /// workspace; `rhs` is not modified.
     ///
     /// # Errors
     /// Returns an error if not factorized, vector lengths are wrong, or
     /// UMFPACK reports a solve failure.
     pub fn solve(
-        &self,
+        &mut self,
         rhs: &[f64],
         solution: &mut [f64],
         control: &UmfpackControl,
@@ -144,7 +214,7 @@ impl UmfpackLU {
         }
         let (ap, ai, ax) = matrix.raw_parts();
         let status = unsafe {
-            umfpack_dl_solve(
+            umfpack_di_wsolve(
                 UMFPACK_A as i32,
                 ap,
                 ai,
@@ -154,6 +224,8 @@ impl UmfpackLU {
                 self.numeric,
                 control.as_ptr(),
                 info.as_mut_ptr(),
+                self.wi.as_mut_ptr(),
+                self.w.as_mut_ptr(),
             )
         };
         if status == UMFPACK_OK as i32 {
@@ -166,10 +238,14 @@ impl UmfpackLU {
         }
     }
 
-    /// Release the factorization while retaining CSC buffer capacity for reuse.
+    /// Release the symbolic and numeric factorizations while retaining CSC and
+    /// solve workspace buffer capacities for reuse.
     pub fn clear(&mut self) {
         if !self.numeric.is_null() {
-            unsafe { umfpack_dl_free_numeric(&raw mut self.numeric) };
+            unsafe { umfpack_di_free_numeric(&raw mut self.numeric) };
+        }
+        if !self.symbolic.is_null() {
+            unsafe { umfpack_di_free_symbolic(&raw mut self.symbolic) };
         }
     }
 }

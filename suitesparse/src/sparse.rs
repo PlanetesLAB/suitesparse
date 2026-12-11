@@ -1,12 +1,12 @@
-/// A validated square compressed-sparse-column matrix.
+/// A validated square compressed-sparse-column matrix using 32-bit indices.
 #[derive(Debug, Clone)]
 pub struct CscMatrix {
     n: usize,
-    col_ptr: Vec<i64>,
-    row_ind: Vec<i64>,
+    col_ptr: Vec<i32>,
+    row_ind: Vec<i32>,
     values: Vec<f64>,
     cursor: Vec<usize>,
-    col_scratch: Vec<(i64, f64)>,
+    col_scratch: Vec<(i32, f64)>,
 }
 
 impl CscMatrix {
@@ -18,8 +18,8 @@ impl CscMatrix {
         if n == 0 {
             return Err(SparseError::EmptyMatrix);
         }
-        i64::try_from(n).map_err(|_| SparseError::DimensionOutOfRange)?;
-        i64::try_from(capacity).map_err(|_| SparseError::DimensionOutOfRange)?;
+        i32::try_from(n).map_err(|_| SparseError::DimensionOutOfRange)?;
+        i32::try_from(capacity).map_err(|_| SparseError::DimensionOutOfRange)?;
         Ok(Self {
             n,
             col_ptr: vec![0; n + 1],
@@ -53,7 +53,8 @@ impl CscMatrix {
         if triplet.rows.len() != nnz || triplet.cols.len() != nnz {
             return Err(SparseError::InvalidTriplet);
         }
-        i64::try_from(nnz).map_err(|_| SparseError::DimensionOutOfRange)?;
+        i32::try_from(n).map_err(|_| SparseError::DimensionOutOfRange)?;
+        i32::try_from(nnz).map_err(|_| SparseError::DimensionOutOfRange)?;
 
         self.col_ptr.resize(n + 1, 0);
         self.col_ptr.fill(0);
@@ -75,17 +76,19 @@ impl CscMatrix {
         for j in 0..n {
             let count = usize::try_from(self.col_ptr[j + 1])
                 .map_err(|_| SparseError::DimensionOutOfRange)?;
-            self.col_ptr[j] = offset as i64;
+            self.col_ptr[j] =
+                i32::try_from(offset).map_err(|_| SparseError::DimensionOutOfRange)?;
             self.cursor[j] = offset;
             offset += count;
         }
-        self.col_ptr[n] = offset as i64;
+        self.col_ptr[n] = i32::try_from(offset).map_err(|_| SparseError::DimensionOutOfRange)?;
 
         self.row_ind.resize(nnz, 0);
         self.values.resize(nnz, 0.0);
         for ((&row, &col), &val) in triplet.rows.iter().zip(&triplet.cols).zip(&triplet.vals) {
             let dst = self.cursor[col];
-            self.row_ind[dst] = row as i64;
+            self.row_ind[dst] =
+                i32::try_from(row).map_err(|_| SparseError::DimensionOutOfRange)?;
             self.values[dst] = val;
             self.cursor[col] = dst + 1;
         }
@@ -97,7 +100,8 @@ impl CscMatrix {
                 .map_err(|_| SparseError::DimensionOutOfRange)?;
             let end = usize::try_from(self.col_ptr[j + 1])
                 .map_err(|_| SparseError::DimensionOutOfRange)?;
-            self.col_ptr[j] = write_pos as i64;
+            self.col_ptr[j] =
+                i32::try_from(write_pos).map_err(|_| SparseError::DimensionOutOfRange)?;
             if start == end {
                 continue;
             }
@@ -133,7 +137,8 @@ impl CscMatrix {
             self.values[write_pos] = acc_val;
             write_pos += 1;
         }
-        self.col_ptr[n] = write_pos as i64;
+        self.col_ptr[n] =
+            i32::try_from(write_pos).map_err(|_| SparseError::DimensionOutOfRange)?;
         self.row_ind.truncate(write_pos);
         self.values.truncate(write_pos);
         Ok(())
@@ -150,12 +155,12 @@ impl CscMatrix {
     }
 
     #[must_use]
-    pub fn column_pointers(&self) -> &[i64] {
+    pub fn column_pointers(&self) -> &[i32] {
         &self.col_ptr
     }
 
     #[must_use]
-    pub fn row_indices(&self) -> &[i64] {
+    pub fn row_indices(&self) -> &[i32] {
         &self.row_ind
     }
 
@@ -170,7 +175,7 @@ impl CscMatrix {
     }
 
     #[cfg(any(feature = "klu", feature = "umfpack"))]
-    pub(crate) fn raw_parts(&self) -> (*const i64, *const i64, *const f64) {
+    pub(crate) fn raw_parts(&self) -> (*const i32, *const i32, *const f64) {
         (
             self.col_ptr.as_ptr(),
             self.row_ind.as_ptr(),
