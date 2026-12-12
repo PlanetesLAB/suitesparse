@@ -231,6 +231,12 @@ fn build_vendor() -> Library {
         .define("SUITESPARSE_USE_OPENMP", feature!("openmp"))
         // Static libraries built with CUDA need the CUDA runtime at link time.
         .define("SUITESPARSE_USE_CUDA", "OFF");
+    if !cfg!(feature = "blas") {
+        config
+            .define("BLAS_LIBRARIES", "")
+            .define("LAPACK_LIBRARIES", "")
+            .define("BLA_VENDOR", "Generic");
+    }
 
     let dst = config.build();
     let dst_disp = dst.display();
@@ -347,7 +353,7 @@ fn main() -> Result<(), String> {
         feature = "spqr",
         feature = "paru",
     ));
-    if needs_blas {
+    if needs_blas && cfg!(feature = "blas") {
         if cfg!(target_os = "macos") {
             println!("cargo:rustc-link-lib=framework=Accelerate");
         } else {

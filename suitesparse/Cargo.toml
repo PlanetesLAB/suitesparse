@@ -8,8 +8,9 @@ documentation = "https://docs.planeteslab.org/suitesparse/"
 suitesparse-sys = { path = "../suitesparse-sys" }
 
 [features]
-default = ["klu", "amd", "colamd", "btf"]
+default = ["klu", "amd", "colamd", "btf", "blas"]
 # Forwarding features to suitesparse-sys
+blas = ["suitesparse-sys/blas"]
 static_libraries = ["suitesparse-sys/static_libraries"]
 build_vendor = ["suitesparse-sys/build_vendor"]
 openmp = ["suitesparse-sys/openmp"]

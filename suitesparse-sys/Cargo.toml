@@ -54,7 +54,8 @@ cmake = "0.1.58"
 pkg-config = "0.3.34"
 
 [features]
-default = ["klu", "amd", "colamd", "btf"]
+default = ["klu", "amd", "colamd", "btf", "blas"]
+blas = []
 static_libraries = []
 build_vendor = []
 openmp = []
