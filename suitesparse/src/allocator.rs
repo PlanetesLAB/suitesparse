@@ -25,7 +25,7 @@ const MAGIC: usize = 0x5353_504F_4F4C_424C;
 const HEADER_BYTES: usize = std::mem::size_of::<Header>();
 const MIN_POOL_BYTES: usize = 16 * 1024;
 const MAX_BLOCKS: usize = 32;
-const MAX_POOL_BYTES: usize = 64 * 1024 * 1024;
+const MAX_POOL_BYTES: usize = 128 * 1024 * 1024;
 
 #[repr(C, align(16))]
 struct Header {
@@ -57,7 +57,7 @@ impl TlsPool {
             }
         }
         if let Some(idx) = best_idx {
-            let (hdr, cap) = self.blocks.swap_remove(idx);
+            let (hdr, cap) = self.blocks.remove(idx);
             self.total_bytes -= cap;
             return unsafe { hdr.add(1).cast::<c_void>() };
         }
@@ -65,13 +65,17 @@ impl TlsPool {
     }
 
     fn put(&mut self, hdr: *mut Header, cap: usize) -> bool {
-        if self.blocks.len() < MAX_BLOCKS && self.total_bytes + cap <= MAX_POOL_BYTES {
-            self.blocks.push((hdr, cap));
-            self.total_bytes += cap;
-            true
-        } else {
-            false
+        if cap > MAX_POOL_BYTES {
+            return false;
         }
+        while self.blocks.len() >= MAX_BLOCKS || self.total_bytes + cap > MAX_POOL_BYTES {
+            let (old_hdr, old_cap) = self.blocks.remove(0);
+            self.total_bytes -= old_cap;
+            unsafe { free(old_hdr.cast::<c_void>()) };
+        }
+        self.blocks.push((hdr, cap));
+        self.total_bytes += cap;
+        true
     }
 }
 
@@ -190,7 +194,7 @@ pub fn install_tls_pool() {
 
 #[cfg(test)]
 mod tests {
-    use super::MIN_POOL_BYTES;
+    use super::{MAX_POOL_BYTES, MIN_POOL_BYTES};
     use super::{ss_calloc, ss_free, ss_malloc, ss_realloc};
 
     #[test]
@@ -212,6 +216,23 @@ mod tests {
             let shrunk = ss_realloc(grown, size);
             assert_eq!(shrunk, grown);
             ss_free(shrunk);
+        }
+    }
+
+    #[test]
+    fn evicts_oldest_block_to_retain_new_larger_block() {
+        let old_size = MAX_POOL_BYTES / 2;
+        let new_size = MAX_POOL_BYTES - old_size + MIN_POOL_BYTES;
+        unsafe {
+            let p_old = ss_malloc(old_size);
+            let p_new = ss_malloc(new_size);
+            assert!(!p_old.is_null() && !p_new.is_null());
+            ss_free(p_old);
+            ss_free(p_new);
+
+            let reused = ss_malloc(new_size);
+            assert_eq!(reused, p_new);
+            ss_free(reused);
         }
     }
 }
