@@ -2,6 +2,8 @@
 #![allow(clippy::inline_always)]
 
 pub mod allocator;
+#[cfg(feature = "rust-blas")]
+mod blas;
 pub mod sparse;
 
 #[cfg(feature = "umfpack")]

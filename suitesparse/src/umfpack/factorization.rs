@@ -32,8 +32,11 @@ impl Default for UmfpackLU {
 }
 
 impl UmfpackLU {
+    #[inline]
     #[must_use]
     pub fn new() -> Self {
+        #[cfg(all(feature = "rust-blas", not(feature = "blas")))]
+        crate::blas::ensure_linked();
         Self {
             symbolic: std::ptr::null_mut(),
             numeric: std::ptr::null_mut(),

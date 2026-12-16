@@ -5,10 +5,12 @@ edition = "2024"
 documentation = "https://docs.planeteslab.org/suitesparse/"
 
 [dependencies]
+matrixmultiply = { version = "0.3.11", optional = true }
 suitesparse-sys = { path = "../suitesparse-sys" }
 
 [features]
 default = ["klu", "amd", "colamd", "btf", "blas"]
+rust-blas = ["dep:matrixmultiply"]
 # Forwarding features to suitesparse-sys
 blas = ["suitesparse-sys/blas"]
 static_libraries = ["suitesparse-sys/static_libraries"]
